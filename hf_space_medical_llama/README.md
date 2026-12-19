@@ -1,8 +1,8 @@
 ---
 title: Medical Llama Clinical Q&A
 emoji: 🩺
-colorFrom: blue
-colorTo: indigo
+colorFrom: green
+colorTo: blue
 sdk: gradio
 sdk_version: 4.44.1
 python_version: 3.11
@@ -12,38 +12,38 @@ pinned: false
 
 # Medical Llama Clinical Q&A
 
-This Space is a compact demo built to show a realistic LLM project end to end: gated model access, adapter fine-tuning, artifact publishing, and a live Gradio interface.
+Live demo of a QLoRA fine-tuned medical question-answering model, served through a Gradio chat interface.
 
-## What this demo does
+## Model
 
-- Loads the `meta-llama/Llama-3.2-1B-Instruct` base model.
-- Applies the published LoRA adapter from `RajdeepSingh-ai/medical-llama-medical-qa`.
-- Answers simple medical questions in a careful, concise style.
+- Base model: `meta-llama/Llama-3.2-1B-Instruct`
+- Adapter: [RajdeepSingh-ai/medical-llama-medical-qa](https://huggingface.co/RajdeepSingh-ai/medical-llama-medical-qa), fine-tuned with QLoRA (4-bit NF4 quantization, PEFT, TRL)
+- Interface: Gradio 4.44.1 on Python 3.11
 
-## Why it is useful in a portfolio
+## What it does
 
-This is intentionally small and practical. It shows that the project is not just a notebook experiment. It has model access handling, a training pipeline, a published adapter, and a deployable interface that a recruiter can open quickly.
+Ask about symptoms, medicines, or lab values and receive a careful, concise answer in plain English. Example questions are provided on the home screen, and each consultation can be reset from the sidebar.
 
 ## Evaluation snapshot
 
-This is a smoke-test evaluation, not a clinical benchmark.
+The reference training run verifies the pipeline end to end. It is not a clinical benchmark.
 
-- Training set size: 6 fallback examples
-- Epochs: 1
-- Final train loss: `3.417`
-- Mean token accuracy: `0.3951`
-- Runtime: `156.2s`
+| Metric | Value |
+| --- | --- |
+| Training examples | 6 fallback examples |
+| Epochs | 1 |
+| Final training loss | 3.417 |
+| Mean token accuracy | 0.3951 |
+| Runtime | 156.2 seconds |
 
-## Notes
+## Configuration
 
-This demo is for research and educational use only. Medical answers should always be reviewed by a qualified professional.
+The Space requires an `HF_TOKEN` secret with access to the gated Llama base model. `HUGGINGFACE_HUB_TOKEN` and `HUGGINGFACE_TOKEN` are also accepted. Optional environment variables: `BASE_MODEL`, `ADAPTER_REPO_ID`, `MAX_NEW_TOKENS`, `TEMPERATURE`, `TOP_P`, `REPETITION_PENALTY`, `SYSTEM_PROMPT`.
 
-Last refreshed to trigger a new Space build.
+## Source code
 
-## Required secret
+Full project, training scripts, and documentation: [rajdeepkumar200/medical-llm-clinical-qa](https://github.com/rajdeepkumar200/medical-llm-clinical-qa)
 
-Set `HF_TOKEN` in the Space secrets so the gated Llama base model can be loaded. This app also accepts `HUGGINGFACE_HUB_TOKEN` or `HUGGINGFACE_TOKEN` if you prefer one of those names.
+## Safety
 
-## Runtime note
-
-This Space should run on Python 3.11. The error shown in the logs comes from Python 3.13 removing `audioop`, which Gradio/PyDub still expects in this environment.
+This demo is for research and education. It does not provide medical advice, diagnosis, or treatment. In an emergency, contact local emergency services. Always confirm medical decisions with a qualified healthcare professional.
