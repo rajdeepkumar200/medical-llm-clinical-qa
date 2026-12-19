@@ -5,7 +5,16 @@ import os
 import gradio as gr
 import torch
 from huggingface_hub import HfApi, login
-from huggingface_hub.errors import HfHubHTTPError
+
+try:
+    from huggingface_hub.errors import HfHubHTTPError
+except ImportError:  # older huggingface_hub versions
+    try:
+        from huggingface_hub.utils import HfHubHTTPError
+    except ImportError:
+
+        class HfHubHTTPError(Exception):
+            pass
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
