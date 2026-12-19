@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import os
+import threading
 from pathlib import Path
 
 import gradio as gr
@@ -19,7 +20,7 @@ except ImportError:  # older huggingface_hub versions
             pass
 
 from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, TextIteratorStreamer
 
 BASE_MODEL = os.getenv("BASE_MODEL", "meta-llama/Llama-3.2-1B-Instruct")
 ADAPTER_REPO_ID = os.getenv("ADAPTER_REPO_ID", "RajdeepSingh-ai/medical-llama-medical-qa")
@@ -28,7 +29,7 @@ HF_TOKEN = (
     or os.getenv("HUGGINGFACE_HUB_TOKEN")
     or os.getenv("HUGGINGFACE_TOKEN")
 )
-MAX_NEW_TOKENS = int(os.getenv("MAX_NEW_TOKENS", "256"))
+MAX_NEW_TOKENS = int(os.getenv("MAX_NEW_TOKENS", "160"))
 TEMPERATURE = float(os.getenv("TEMPERATURE", "0.2"))
 TOP_P = float(os.getenv("TOP_P", "0.9"))
 REPETITION_PENALTY = float(os.getenv("REPETITION_PENALTY", "1.05"))
@@ -117,13 +118,19 @@ def get_pipeline():
     return MODEL, TOKENIZER
 
 
-@torch.inference_mode()
-def respond(message: str, history):
+def respond_stream(message: str):
+    """Yield the answer token by token so the UI never sits blank on CPU."""
+    if MODEL is None:
+        yield "Loading the model — first answer takes a little longer…"
     model, tokenizer = get_pipeline()
     prompt = build_prompt(message)
     inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
-    output_ids = model.generate(
+    streamer = TextIteratorStreamer(
+        tokenizer, skip_prompt=True, skip_special_tokens=True
+    )
+    generation_kwargs = dict(
         **inputs,
+        streamer=streamer,
         max_new_tokens=MAX_NEW_TOKENS,
         do_sample=True,
         temperature=TEMPERATURE,
@@ -132,9 +139,23 @@ def respond(message: str, history):
         eos_token_id=tokenizer.eos_token_id,
         pad_token_id=tokenizer.pad_token_id,
     )
-    generated = tokenizer.decode(output_ids[0], skip_special_tokens=True)
-    answer = generated.split("[/INST]", 1)[-1].strip() if "[/INST]" in generated else generated.strip()
-    return answer
+    thread = threading.Thread(
+        target=lambda: model.generate(**generation_kwargs), daemon=True
+    )
+    thread.start()
+    answer = ""
+    for chunk in streamer:
+        answer += chunk
+        yield answer.strip()
+    thread.join()
+
+
+def preload_model():
+    try:
+        get_pipeline()
+        print("Model preloaded and ready.")
+    except Exception as exc:
+        print(f"Model preload failed: {exc}")
 
 
 def extract_report_text(file_path: str) -> str:
@@ -177,13 +198,13 @@ STETHOSCOPE_SVG = """
 """
 
 CUSTOM_CSS = """
-:root { color-scheme: light; }
-body, .gradio-container { background: #ffffff !important; }
+:root { color-scheme: dark; }
+body, .gradio-container { background: #212121 !important; }
 .gradio-container {
     max-width: 100% !important; width: 100% !important;
     padding: 0 !important; margin: 0 !important;
     font-family: ui-sans-serif, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;
-    color: #0d0d0d !important;
+    color: #ececec !important;
 }
 footer { display: none !important; }
 [hidden] { display: none !important; }
@@ -198,7 +219,7 @@ footer { display: none !important; }
 /* Sidebar */
 #sidebar {
     flex: 0 0 260px !important; width: 260px !important; max-width: 260px !important;
-    background: #f9f9f9; border-right: 1px solid #ececec;
+    background: #171717; border-right: 1px solid #2f2f2f;
     padding: 14px 12px !important; gap: 4px !important;
     display: flex !important; flex-direction: column !important;
 }
@@ -208,36 +229,38 @@ footer { display: none !important; }
 }
 .brand .mark {
     width: 30px; height: 30px; border-radius: 999px;
-    background: #0d0d0d; color: #ffffff;
+    background: #ffffff; color: #0d0d0d;
     display: flex; align-items: center; justify-content: center;
 }
-.brand .mark svg { width: 18px; height: 18px; color: #ffffff; }
-#new-chat button {
+.brand .mark svg { width: 18px; height: 18px; color: #0d0d0d; }
+#new-chat button, button#new-chat {
     width: 100%; text-align: left !important; justify-content: flex-start !important;
     background: transparent !important; border: none !important;
-    color: #0d0d0d !important; font-size: 0.92rem !important;
+    color: #ececec !important; font-size: 0.92rem !important;
     padding: 9px 10px !important; border-radius: 10px !important;
     box-shadow: none !important;
 }
-#new-chat button:hover { background: #ececec !important; }
+#new-chat button:hover, button#new-chat:hover { background: #2f2f2f !important; }
+.brand, .brand span, #topbar, #topbar span { color: #ececec !important; }
+#topbar .chev, #topbar .model-note { color: #b4b4b4 !important; }
 .history-label {
-    font-size: 0.78rem; font-weight: 600; color: #8e8ea0;
+    font-size: 0.78rem; font-weight: 600; color: #b4b4b4;
     padding: 18px 10px 6px 10px;
 }
 .history-item {
-    font-size: 0.9rem; color: #2f2f2f; padding: 8px 10px;
+    font-size: 0.9rem; color: #ececec; padding: 8px 10px;
     border-radius: 10px; white-space: nowrap; overflow: hidden;
     text-overflow: ellipsis;
 }
-.history-item:hover { background: #ececec; }
-.history-empty { font-size: 0.88rem; color: #8e8ea0; padding: 8px 10px; }
+.history-item:hover { background: #2f2f2f; }
+.history-empty { font-size: 0.88rem; color: #b4b4b4; padding: 8px 10px; }
 .sidebar-spacer { flex: 1; }
 #sidebar > .block:last-child { margin-top: auto; }
 #bottom-spacer { flex: 1 1 auto !important; min-height: 0; }
 #main > div:last-child { flex: 1 1 auto !important; min-height: 0; }
 .sidebar-note {
-    font-size: 0.78rem; color: #8e8ea0; line-height: 1.5; padding: 10px;
-    border-top: 1px solid #ececec;
+    font-size: 0.78rem; color: #b4b4b4; line-height: 1.5; padding: 10px;
+    border-top: 1px solid #2f2f2f;
 }
 
 /* Main */
@@ -248,10 +271,10 @@ footer { display: none !important; }
 }
 #topbar {
     height: 52px; display: flex; align-items: center; gap: 8px;
-    padding: 0 18px; font-weight: 600; font-size: 1rem; color: #0d0d0d;
+    padding: 0 18px; font-weight: 600; font-size: 1rem; color: #ececec;
 }
-#topbar .chev { color: #8e8ea0; font-size: 0.8rem; }
-#topbar .model-note { margin-left: auto; font-size: 0.8rem; font-weight: 400; color: #8e8ea0; }
+#topbar .chev { color: #b4b4b4; font-size: 0.8rem; }
+#topbar .model-note { margin-left: auto; font-size: 0.8rem; font-weight: 400; color: #b4b4b4; }
 
 #stage {
     flex: 1.15 1 auto !important; min-height: 0;
@@ -268,26 +291,26 @@ footer { display: none !important; }
 #home .prose { display: flex; flex-direction: column; align-items: center; }
 .home-mark {
     width: 52px; height: 52px; border-radius: 999px;
-    background: #0d0d0d; color: #ffffff;
+    background: #ffffff; color: #0d0d0d;
     display: flex; align-items: center; justify-content: center;
     margin: 0 auto 22px auto;
 }
-.home-mark svg { width: 30px; height: 30px; color: #ffffff; }
-.home-mark svg *, .brand .mark svg * { stroke: #ffffff !important; }
-.home-mark svg circle[fill="currentColor"], .brand .mark svg circle[fill="currentColor"] { fill: #ffffff !important; stroke: none !important; }
+.home-mark svg { width: 30px; height: 30px; color: #0d0d0d; }
+.home-mark svg *, .brand .mark svg * { stroke: #0d0d0d !important; }
+.home-mark svg circle[fill="currentColor"], .brand .mark svg circle[fill="currentColor"] { fill: #0d0d0d !important; stroke: none !important; }
 #home > div { display: flex; flex-direction: column; align-items: center; }
 #home h1 {
     font-size: 1.9rem; font-weight: 600; letter-spacing: -0.01em;
-    margin: 0; color: #0d0d0d;
+    margin: 0; color: #ececec;
 }
 
 /* Chat */
 #chatbot {
     flex: 1; min-height: 0;
-    background: #ffffff !important; border: none !important;
+    background: #212121 !important; border: none !important;
     border-radius: 0 !important; box-shadow: none !important;
 }
-#chatbot .wrap, #chatbot .bubble-wrap { background: #ffffff !important; }
+#chatbot .wrap, #chatbot .bubble-wrap { background: #212121 !important; }
 #chatbot .message-row {
     max-width: 768px; margin: 0 auto; width: 100%;
     padding: 10px 20px !important;
@@ -297,10 +320,10 @@ footer { display: none !important; }
     background: transparent !important; border: none !important;
 }
 #chatbot {
-    --background-fill-primary: #ffffff;
+    --background-fill-primary: #212121;
     --background-fill-secondary: transparent;
     --border-color-primary: transparent;
-    --block-background-fill: #ffffff;
+    --block-background-fill: #212121;
     --block-border-width: 0px;
 }
 #chatbot .message {
@@ -308,12 +331,12 @@ footer { display: none !important; }
     box-shadow: none !important;
 }
 #chatbot .message.user {
-    background: #f4f4f4 !important; color: #0d0d0d !important;
+    background: #2f2f2f !important; color: #ececec !important;
     border: none !important; border-radius: 24px !important;
     padding: 10px 18px !important; max-width: 70% !important;
 }
 #chatbot .message.bot {
-    background: transparent !important; color: #0d0d0d !important;
+    background: transparent !important; color: #ececec !important;
     border: none !important; border-radius: 0 !important;
     padding: 4px 0 !important; max-width: 100% !important;
 }
@@ -331,8 +354,8 @@ footer { display: none !important; }
 }
 #composer {
     flex: 0 0 auto !important;
-    background: #ffffff; border: 1px solid #e3e3e3; border-radius: 28px;
-    box-shadow: 0 4px 24px rgba(0,0,0,0.06);
+    background: #2f2f2f; border: 1px solid #424242; border-radius: 28px;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.35);
     padding: 8px 8px 8px 10px;
     display: flex !important; flex-direction: column !important; gap: 4px !important;
 }
@@ -340,8 +363,8 @@ footer { display: none !important; }
 #attachment-chip.hidden { display: none !important; }
 .chip {
     display: inline-flex; align-items: center; gap: 8px;
-    background: #f4f4f4; border: 1px solid #e3e3e3; border-radius: 12px;
-    padding: 7px 12px; font-size: 0.85rem; color: #2f2f2f;
+    background: #424242; border: 1px solid #555555; border-radius: 12px;
+    padding: 7px 12px; font-size: 0.85rem; color: #ececec;
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 #composer-row {
@@ -353,29 +376,29 @@ footer { display: none !important; }
 #message-box textarea {
     border: none !important; background: transparent !important;
     box-shadow: none !important; font-size: 1rem !important;
-    color: #0d0d0d !important; padding: 10px 6px !important;
+    color: #ececec !important; padding: 10px 6px !important;
     max-height: 160px !important; resize: none !important;
 }
-#message-box textarea::placeholder { color: #8e8ea0 !important; }
+#message-box textarea::placeholder { color: #b4b4b4 !important; }
 #attach-btn { flex: 0 0 40px !important; width: 40px !important; min-width: 40px !important; }
 #attach-btn button, button#attach-btn {
     width: 40px !important; height: 40px !important; min-width: 40px !important;
     border-radius: 999px !important; background: transparent !important;
-    border: none !important; color: #0d0d0d !important;
+    border: none !important; color: #ececec !important;
     font-size: 1.35rem !important; font-weight: 400 !important;
     box-shadow: none !important; padding: 0 !important;
 }
-#attach-btn button:hover, button#attach-btn:hover { background: #f4f4f4 !important; }
+#attach-btn button:hover, button#attach-btn:hover { background: #424242 !important; }
 #send-btn { flex: 0 0 40px !important; width: 40px !important; min-width: 40px !important; }
 #send-btn button, button#send-btn {
     width: 40px !important; height: 40px !important; min-width: 40px !important;
-    border-radius: 999px !important; background: #0d0d0d !important;
-    border: none !important; color: #ffffff !important;
+    border-radius: 999px !important; background: #ffffff !important;
+    border: none !important; color: #0d0d0d !important;
     font-size: 1.05rem !important; box-shadow: none !important; padding: 0 !important;
 }
-#send-btn button:hover, button#send-btn:hover { background: #2f2f2f !important; }
+#send-btn button:hover, button#send-btn:hover { background: #d9d9d9 !important; }
 .disclaimer {
-    text-align: center; font-size: 0.78rem; color: #8e8ea0;
+    text-align: center; font-size: 0.78rem; color: #b4b4b4;
     padding: 10px 16px 4px 16px; line-height: 1.5;
 }
 .auth-card {
@@ -520,7 +543,7 @@ def build_demo():
                         if not history:
                             titles.insert(0, question[:42])
 
-                        history.append([display, None])
+                        history.append([display, "Thinking…"])
                         yield (
                             "",
                             gr.update(value=history, visible=True),
@@ -562,20 +585,30 @@ def build_demo():
                                 return
 
                         try:
-                            answer = respond(prompt, history)
+                            for partial in respond_stream(prompt):
+                                history[-1][1] = partial or "Thinking…"
+                                yield (
+                                    "",
+                                    gr.update(value=list(history), visible=True),
+                                    gr.update(visible=False),
+                                    None,
+                                    gr.update(value="", visible=False),
+                                    titles,
+                                    history_html(titles),
+                                    gr.update(visible=False),
+                                )
                         except Exception as exc:
-                            answer = f"Error: {str(exc)[:300]}"
-                        history[-1][1] = answer
-                        yield (
-                            "",
-                            gr.update(value=history, visible=True),
-                            gr.update(visible=False),
-                            None,
-                            gr.update(value="", visible=False),
-                            titles,
-                            history_html(titles),
-                            gr.update(visible=False),
-                        )
+                            history[-1][1] = f"Error: {str(exc)[:300]}"
+                            yield (
+                                "",
+                                gr.update(value=list(history), visible=True),
+                                gr.update(visible=False),
+                                None,
+                                gr.update(value="", visible=False),
+                                titles,
+                                history_html(titles),
+                                gr.update(visible=False),
+                            )
 
                     def reset(titles):
                         return (
@@ -624,6 +657,9 @@ def build_demo():
 
 
 demo = build_demo()
+
+if HF_TOKEN and not AUTH_ERROR:
+    threading.Thread(target=preload_model, daemon=True).start()
 
 if __name__ == "__main__":
     try:
