@@ -40,6 +40,7 @@ SYSTEM_PROMPT = os.getenv(
 
 MODEL = None
 TOKENIZER = None
+_PIPELINE_LOCK = threading.Lock()
 AUTHENTICATED_USER = None
 AUTH_ERROR = None
 
@@ -113,8 +114,13 @@ def load_model(base_model: str, adapter_repo_id: str):
 def get_pipeline():
     global MODEL, TOKENIZER
     if MODEL is None or TOKENIZER is None:
-        TOKENIZER = load_tokenizer(BASE_MODEL)
-        MODEL = load_model(BASE_MODEL, ADAPTER_REPO_ID)
+        with _PIPELINE_LOCK:
+            if MODEL is None or TOKENIZER is None:
+                print("Loading tokenizer...", flush=True)
+                TOKENIZER = load_tokenizer(BASE_MODEL)
+                print("Loading base model + adapter...", flush=True)
+                MODEL = load_model(BASE_MODEL, ADAPTER_REPO_ID)
+                print("Model loaded.", flush=True)
     return MODEL, TOKENIZER
 
 
@@ -139,15 +145,33 @@ def respond_stream(message: str):
         eos_token_id=tokenizer.eos_token_id,
         pad_token_id=tokenizer.pad_token_id,
     )
-    thread = threading.Thread(
-        target=lambda: model.generate(**generation_kwargs), daemon=True
-    )
+    errors = []
+
+    def run_generation():
+        try:
+            print("Generating answer...", flush=True)
+            model.generate(**generation_kwargs)
+            print("Generation finished.", flush=True)
+        except Exception as exc:  # surface thread errors instead of hanging
+            errors.append(exc)
+            print(f"Generation error: {exc!r}", flush=True)
+            try:
+                streamer.end()
+            except Exception:
+                pass
+
+    thread = threading.Thread(target=run_generation, daemon=True)
     thread.start()
     answer = ""
     for chunk in streamer:
-        answer += chunk
-        yield answer.strip()
+        if chunk:
+            answer += chunk
+            yield answer.strip()
     thread.join()
+    if errors:
+        raise RuntimeError(f"Generation failed: {errors[0]}")
+    if not answer.strip():
+        yield "The model returned an empty answer. Please try again." 
 
 
 def preload_model():
