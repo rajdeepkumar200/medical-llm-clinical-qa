@@ -9,3 +9,6 @@ starlette==0.38.6
 huggingface_hub<1.0
 sentencepiece>=0.2.0
 protobuf>=5.27.2
+PyMuPDF>=1.24
+Pillow
+pytesseract
