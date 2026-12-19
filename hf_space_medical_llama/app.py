@@ -121,7 +121,7 @@ def get_pipeline():
 def respond_stream(message: str):
     """Yield the answer token by token so the UI never sits blank on CPU."""
     if MODEL is None:
-        yield "Loading the model — first answer takes a little longer…"
+        yield THINKING_HTML
     model, tokenizer = get_pipeline()
     prompt = build_prompt(message)
     inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
@@ -196,6 +196,8 @@ STETHOSCOPE_SVG = """
   <circle cx="19.4" cy="10.6" r="0.7" fill="currentColor" stroke="none"/>
 </svg>
 """
+
+THINKING_HTML = f'<span class="thinking-steth">{STETHOSCOPE_SVG}</span>'
 
 CUSTOM_CSS = """
 :root { color-scheme: dark; }
@@ -343,6 +345,19 @@ footer { display: none !important; }
 #chatbot .message-row:has(.message.user) { justify-content: flex-end !important; }
 #chatbot .message p { color: inherit !important; margin: 0 0 10px 0 !important; }
 #chatbot .avatar-container { display: none !important; }
+.thinking-steth {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 34px; height: 34px; border-radius: 999px;
+    background: #ffffff; color: #0d0d0d;
+    animation: steth-pulse 1.1s ease-in-out infinite;
+}
+.thinking-steth svg { width: 20px; height: 20px; color: #0d0d0d; }
+.thinking-steth svg * { stroke: #0d0d0d !important; }
+.thinking-steth svg circle[fill="currentColor"] { fill: #0d0d0d !important; stroke: none !important; }
+@keyframes steth-pulse {
+    0%, 100% { transform: scale(1); opacity: 0.65; }
+    50% { transform: scale(1.14); opacity: 1; }
+}
 #chatbot .icon-button-wrapper { display: none !important; }
 
 /* Composer */
@@ -543,7 +558,7 @@ def build_demo():
                         if not history:
                             titles.insert(0, question[:42])
 
-                        history.append([display, "Thinking…"])
+                        history.append([display, THINKING_HTML])
                         yield (
                             "",
                             gr.update(value=history, visible=True),
@@ -586,7 +601,7 @@ def build_demo():
 
                         try:
                             for partial in respond_stream(prompt):
-                                history[-1][1] = partial or "Thinking…"
+                                history[-1][1] = partial or THINKING_HTML
                                 yield (
                                     "",
                                     gr.update(value=list(history), visible=True),
